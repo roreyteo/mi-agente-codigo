@@ -1,11 +1,25 @@
 
 const TelegramBot = require('node-telegram-bot-api');
 const express = require('express');
+const https = require('https');
 
-// Variables de entorno (las pondremos en Railway)
+// Variables de entorno
 const TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN;
 const DEEPSEEK_API_KEY = process.env.DEEPSEEK_API_KEY;
 const PORT = process.env.PORT || 3000;
+
+console.log('TELEGRAM_TOKEN está definido:', !!TELEGRAM_TOKEN);
+console.log('DEEPSEEK_API_KEY está definido:', !!DEEPSEEK_API_KEY);
+
+if (!TELEGRAM_TOKEN) {
+  console.error('ERROR: TELEGRAM_TOKEN no está definido en las variables de entorno');
+  process.exit(1);
+}
+
+if (!DEEPSEEK_API_KEY) {
+  console.error('ERROR: DEEPSEEK_API_KEY no está definido en las variables de entorno');
+  process.exit(1);
+}
 
 // Inicializar bot
 const bot = new TelegramBot(TELEGRAM_TOKEN, { polling: true });
@@ -13,28 +27,55 @@ const bot = new TelegramBot(TELEGRAM_TOKEN, { polling: true });
 // Historial de conversaciones por usuario
 const conversations = {};
 
-// Función para llamar a DeepSeek
-async function askDeepSeek(messages) {
-  const response = await fetch('https://api.deepseek.com/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${DEEPSEEK_API_KEY}`
-    },
-    body: JSON.stringify({
+// Función para llamar a DeepSeek usando https nativo
+function askDeepSeek(messages) {
+  return new Promise((resolve, reject) => {
+    const data = JSON.stringify({
       model: 'deepseek-chat',
       messages: messages,
       max_tokens: 2000,
       temperature: 0.7
-    })
+    });
+
+    const options = {
+      hostname: 'api.deepseek.com',
+      path: '/chat/completions',
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${DEEPSEEK_API_KEY}`,
+        'Content-Length': data.length
+      }
+    };
+
+    const req = https.request(options, (res) => {
+      let responseData = '';
+
+      res.on('data', (chunk) => {
+        responseData += chunk;
+      });
+
+      res.on('end', () => {
+        try {
+          const parsed = JSON.parse(responseData);
+          if (parsed.choices && parsed.choices[0] && parsed.choices[0].message) {
+            resolve(parsed.choices[0].message.content);
+          } else {
+            reject(new Error('Respuesta inválida de DeepSeek: ' + responseData));
+          }
+        } catch (e) {
+          reject(new Error('Error parseando respuesta: ' + responseData));
+        }
+      });
+    });
+
+    req.on('error', (error) => {
+      reject(error);
+    });
+
+    req.write(data);
+    req.end();
   });
-
-  if (!response.ok) {
-    throw new Error(`DeepSeek error: ${response.status}`);
-  }
-
-  const data = await response.json();
-  return data.choices[0].message.content;
 }
 
 // Comando /start
